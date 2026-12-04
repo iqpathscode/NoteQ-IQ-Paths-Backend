@@ -3,6 +3,8 @@ import PurchaseOrder from "../models/po/purchaseOrder.model.js";
 import { Counter } from "../models/counter/counter.model.js";
 import Employee from "../models/user/employee.model.js";
 import Notesheet from "../models/notes/notesheet.model.js";
+import Department from "../models/office/department.model.js";
+import School from "../models/office/school.model.js";
 import AppConfig from "../models/counter/AppConfig.js";
 import { sendMail } from "../utility/sendMail.js";
 import { poMailTemplate } from "../utility/officialDocMailTemplate.js";
@@ -420,32 +422,87 @@ export const verifyPOPublic = async (req, res) => {
 };
 
 /**
- * 6. Quick Helper: Search Approved Notesheets for reference link
+ * 6. Quick Helper: Search Approved Purchase Order Notesheets for reference link
  */
 export const getApprovedNotesheetsHelper = async (req, res) => {
   try {
-    const { q = "" } = req.query;
+    const { q = "", category = "Purchase Order" } = req.query;
+    const trimmedCategory = String(category || "Purchase Order").trim();
+    const escapedCategory = trimmedCategory
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      .replace(/\s+/g, "\\s+");
 
     const query = {
       status: "APPROVED",
+      is_deleted: { $ne: true },
+      category: { $regex: new RegExp(`^\\s*${escapedCategory}\\s*$`, "i") },
     };
 
-    if (q) {
+    if (q && q.trim()) {
+      const safeQ = q.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       query.$or = [
-        { note_id: { $regex: q, $options: "i" } },
-        { subject: { $regex: q, $options: "i" } },
+        { note_id: { $regex: safeQ, $options: "i" } },
+        { subject: { $regex: safeQ, $options: "i" } },
       ];
     }
 
     const notes = await Notesheet.find(query)
-      .select("note_id subject department_name school_name createdAt")
+      .select("note_id subject category dept_id school_id createdAt")
       .sort({ createdAt: -1 })
-      .limit(15)
+      .limit(50)
       .lean();
+
+    if (notes.length === 0) {
+      return res.status(200).json({
+        success: true,
+        data: [],
+      });
+    }
+
+    const deptIds = [...new Set(notes.map((n) => n.dept_id).filter((id) => id != null))];
+    const schoolIds = [...new Set(notes.map((n) => n.school_id).filter((id) => id != null))];
+    const noteIds = notes.map((n) => n.note_id);
+
+    const [departments, schools, existingPos] = await Promise.all([
+      deptIds.length
+        ? Department.find({ dept_id: { $in: deptIds } }).select("dept_id dept_name").lean()
+        : [],
+      schoolIds.length
+        ? School.find({ school_id: { $in: schoolIds } }).select("school_id school_name").lean()
+        : [],
+      PurchaseOrder.find({
+        ref_notesheet_id: { $in: noteIds },
+        status: { $ne: "CANCELLED" },
+      })
+        .select("ref_notesheet_id po_number")
+        .sort({ createdAt: -1 })
+        .lean(),
+    ]);
+
+    const deptMap = Object.fromEntries(departments.map((d) => [d.dept_id, d.dept_name]));
+    const schoolMap = Object.fromEntries(schools.map((s) => [s.school_id, s.school_name]));
+    const poMap = {};
+    for (const po of existingPos) {
+      if (po.ref_notesheet_id && !poMap[po.ref_notesheet_id]) {
+        poMap[po.ref_notesheet_id] = po.po_number;
+      }
+    }
+
+    const enrichedNotes = notes.map((n) => ({
+      note_id: n.note_id,
+      subject: n.subject,
+      category: n.category,
+      dept_id: n.dept_id ?? null,
+      department_name: deptMap[n.dept_id] || null,
+      school_id: n.school_id ?? null,
+      school_name: schoolMap[n.school_id] || null,
+      linked_po_number: poMap[n.note_id] || null,
+      createdAt: n.createdAt,
+    }));
 
     return res.status(200).json({
       success: true,
-      data: notes,
+      data: enrichedNotes,
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
