@@ -81,6 +81,28 @@ export const createNOC = async (req, res) => {
       issued_by_signature = issuerEmp?.signature || null;
     }
 
+    // Resolve NOC category against configured Admin categories (if any)
+    let resolvedCategory = String(noc_category || "INTERNSHIP").trim() || "INTERNSHIP";
+    const appConfigDoc = await AppConfig.findOne({ key: "app_config" })
+      .select("noc_categories")
+      .lean();
+    const configuredNocCats = appConfigDoc?.noc_categories || [];
+    if (configuredNocCats.length > 0) {
+      const matchedCat = configuredNocCats.find((c) => {
+        const catCode = (c.code || c.name || "").trim().toLowerCase();
+        const catName = (c.name || "").trim().toLowerCase();
+        const reqVal = resolvedCategory.toLowerCase();
+        return catCode === reqVal || catName === reqVal;
+      });
+      if (!matchedCat || matchedCat.isActive === false) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid or inactive NOC category selected.",
+        });
+      }
+      resolvedCategory = (matchedCat.code || matchedCat.name).trim();
+    }
+
     const newNoc = await NOC.create({
       noc_number,
       recipient_type: recipient_type || "STUDENT",
@@ -92,7 +114,7 @@ export const createNOC = async (req, res) => {
       dept_id: dept_id || null,
       designation_or_course,
       semester_or_year: semester_or_year || "",
-      noc_category: noc_category || "INTERNSHIP",
+      noc_category: resolvedCategory,
       organization_name,
       purpose,
       start_date: start_date ? new Date(start_date) : null,
@@ -145,8 +167,9 @@ export const getAllNOCs = async (req, res) => {
       query.recipient_type = recipient_type.toUpperCase();
     }
 
-    if (noc_category) {
-      query.noc_category = noc_category.toUpperCase();
+    if (noc_category && noc_category.trim()) {
+      const safeCategory = noc_category.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      query.noc_category = { $regex: `^${safeCategory}$`, $options: "i" };
     }
 
     if (status) {
@@ -357,28 +380,73 @@ export const verifyNOCPublic = async (req, res) => {
  */
 export const searchRecipientHelper = async (req, res) => {
   try {
-    const { q = "" } = req.query;
-    if (!q || q.length < 2) {
+    const trimmedQ = String(req.query.q || "").trim();
+    const empIdQuery = trimmedQ.replace(/^emp[-_\s]*/i, "");
+    const isNumericSearch = /^\d+$/.test(empIdQuery);
+
+    if (!trimmedQ || (!isNumericSearch && trimmedQ.length < 2)) {
       return res.status(200).json({ success: true, data: [] });
     }
 
+    const safeQ = trimmedQ.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const orConditions = [
+      { emp_name: { $regex: safeQ, $options: "i" } },
+      { email: { $regex: safeQ, $options: "i" } },
+      { designation: { $regex: safeQ, $options: "i" } },
+    ];
+
+    if (isNumericSearch) {
+      orConditions.push(
+        { emp_id: Number(empIdQuery) },
+        {
+          $expr: {
+            $regexMatch: {
+              input: { $toString: { $ifNull: ["$emp_id", ""] } },
+              regex: empIdQuery,
+            },
+          },
+        }
+      );
+    }
+
     const employees = await Employee.find({
-      $or: [
-        { emp_name: { $regex: q, $options: "i" } },
-        { email: { $regex: q, $options: "i" } },
-        { designation: { $regex: q, $options: "i" } },
-      ],
-      is_active: true,
+      $or: orConditions,
+      is_active: { $ne: false },
     })
       .select("emp_id emp_name designation email mobile_number dept_id")
       .limit(10)
       .lean();
 
+    const deptIds = [
+      ...new Set(
+        employees
+          .map((e) => e.dept_id)
+          .filter((id) => id !== null && id !== undefined)
+      ),
+    ];
+
+    const departments = deptIds.length
+      ? await Department.find({ dept_id: { $in: deptIds } })
+          .select("dept_id dept_name")
+          .lean()
+      : [];
+
+    const deptMap = Object.fromEntries(
+      departments.map((d) => [d.dept_id, d.dept_name])
+    );
+
+    const enrichedEmployees = employees.map((emp) => ({
+      ...emp,
+      dept_name: deptMap[emp.dept_id] || "",
+      department_name: deptMap[emp.dept_id] || "",
+    }));
+
     return res.status(200).json({
       success: true,
-      data: employees,
+      data: enrichedEmployees,
     });
   } catch (error) {
+    console.error("[searchRecipientHelper Error]:", error);
     return res.status(500).json({ success: false, message: error.message });
   }
 };

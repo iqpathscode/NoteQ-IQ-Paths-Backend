@@ -27,6 +27,25 @@ const DEFAULT_CATEGORIES = [
 
 const DEFAULT_APP_CATEGORIES = [];
 
+export const DEFAULT_NOC_CATEGORIES = [
+  { name: "Internship / Industrial Training", code: "INTERNSHIP", isActive: true, sortOrder: 1 },
+  { name: "Outside Job / Exam (Through Proper Channel)", code: "JOB_APPLICATION", isActive: true, sortOrder: 2 },
+  { name: "Passport / Visa / Foreign Travel", code: "PASSPORT_VISA", isActive: true, sortOrder: 3 },
+  { name: "Higher Studies / Ph.D.", code: "HIGHER_STUDIES", isActive: true, sortOrder: 4 },
+  { name: "Conference / Paper Presentation", code: "CONFERENCE", isActive: true, sortOrder: 5 },
+  { name: "Skill / Workshop Training", code: "TRAINING", isActive: true, sortOrder: 6 },
+  { name: "Other Official Purpose", code: "OTHER", isActive: true, sortOrder: 7 },
+];
+
+const toNocCategoryCode = (name = "") => {
+  const normalized = String(name)
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return normalized || String(name).trim().toUpperCase();
+};
+
 export const DEFAULT_ORG_CONFIG = {
   // 1. Organization & Legal Identifiers
   org_name: "Medi-Caps University",
@@ -73,11 +92,26 @@ const getOrCreateConfig = async () => {
   if (!doc) {
     doc = await AppConfig.create({
       key:            CONFIG_KEY,
-      value:          DEFAULT_LOGIN_CONFIG,
+      value:          { ...DEFAULT_LOGIN_CONFIG, noc_categories_seeded: true },
       categories:     DEFAULT_CATEGORIES,
       app_categories: DEFAULT_APP_CATEGORIES,
+      noc_categories: DEFAULT_NOC_CATEGORIES,
       modules:        { notesheet: true, application: true, leave: true },
     });
+  } else if (
+    !doc.value?.noc_categories_seeded &&
+    (!doc.noc_categories || doc.noc_categories.length === 0)
+  ) {
+    doc = await AppConfig.findOneAndUpdate(
+      { key: CONFIG_KEY },
+      {
+        $set: {
+          noc_categories: DEFAULT_NOC_CATEGORIES,
+          "value.noc_categories_seeded": true,
+        },
+      },
+      { returnDocument: "after" }
+    );
   }
   return doc;
 };
@@ -87,7 +121,7 @@ export const getAppConfig = async (req, res) => {
   try {
     const cacheKey = "app_config:global";
     const cached = await getCache(cacheKey);
-    if (cached) {
+    if (cached && Array.isArray(cached.noc_categories)) {
       return res.status(200).json({
         success: true,
         data: cached,
@@ -119,9 +153,18 @@ export const getAppConfig = async (req, res) => {
       .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
       .map((c) => ({ id: c._id, name: c.name, is_active: c.isActive }));
 
+    const noc_categories = (doc.noc_categories || [])
+      .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
+      .map((c) => ({
+        id: c._id,
+        name: c.name,
+        code: c.code || toNocCategoryCode(c.name),
+        is_active: c.isActive,
+      }));
+
     const modules = doc.modules || { notesheet: true, application: true, leave: true };
 
-    const payload = { login_page: loginPage, org_config: orgConfig, categories, app_categories, modules };
+    const payload = { login_page: loginPage, org_config: orgConfig, categories, app_categories, noc_categories, modules };
     await setCache(cacheKey, payload, 3600);
 
     return res.status(200).json({
@@ -472,6 +515,156 @@ export const deleteAppCategory = async (req, res) => {
   } catch (error) {
     console.error("deleteAppCategory error:", error);
     return res.status(500).json({ success: false, message: "Error deleting application category" });
+  }
+};
+
+// ═══════════════════════════════════════════════════════════════
+//  NOC CATEGORIES
+// ═══════════════════════════════════════════════════════════════
+
+// ─── POST /api/admin/app-config/noc-categories ────────────────────────────────
+export const addNocCategory = async (req, res) => {
+  try {
+    const { name, sort_order } = req.body;
+
+    if (!name?.trim()) {
+      return res.status(400).json({ success: false, message: "NOC category name is required" });
+    }
+
+    const trimmedName = name.trim();
+    const code = toNocCategoryCode(trimmedName);
+    const doc = await getOrCreateConfig();
+
+    const duplicate = (doc.noc_categories || []).find(
+      (c) =>
+        c.name.toLowerCase() === trimmedName.toLowerCase() ||
+        (c.code || toNocCategoryCode(c.name)) === code
+    );
+    if (duplicate) {
+      return res.status(409).json({ success: false, message: "This NOC category already exists" });
+    }
+
+    const updated = await AppConfig.findOneAndUpdate(
+      { key: CONFIG_KEY },
+      {
+        $push: {
+          noc_categories: {
+            name:      trimmedName,
+            code,
+            isActive:  true,
+            sortOrder: sort_order ?? ((doc.noc_categories?.length || 0) + 1),
+          },
+        },
+        $set: { "value.noc_categories_seeded": true },
+      },
+      { returnDocument: "after" }
+    );
+
+    const newCat = updated.noc_categories[updated.noc_categories.length - 1];
+
+    return res.status(201).json({
+      success: true,
+      message: "NOC category added successfully",
+      data: {
+        id: newCat._id,
+        name: newCat.name,
+        code: newCat.code || toNocCategoryCode(newCat.name),
+        is_active: newCat.isActive,
+      },
+    });
+  } catch (error) {
+    console.error("addNocCategory error:", error);
+    return res.status(500).json({ success: false, message: "Error adding NOC category" });
+  }
+};
+
+// ─── PUT /api/admin/app-config/noc-categories/:id ─────────────────────────────
+export const updateNocCategory = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { name, is_active, sort_order } = req.body;
+
+    const doc = await getOrCreateConfig();
+    const existing = (doc.noc_categories || []).find(
+      (c) => c && c._id && c._id.toString() === String(id)
+    );
+    if (!existing) {
+      return res.status(404).json({ success: false, message: "NOC category not found" });
+    }
+
+    const setFields = {};
+    if (name !== undefined) {
+      const trimmedName = String(name).trim();
+      if (!trimmedName) {
+        return res.status(400).json({ success: false, message: "NOC category name cannot be empty" });
+      }
+      const duplicate = (doc.noc_categories || []).find(
+        (c) => c._id.toString() !== String(id) && c.name.toLowerCase() === trimmedName.toLowerCase()
+      );
+      if (duplicate) {
+        return res.status(409).json({ success: false, message: "This NOC category already exists" });
+      }
+      setFields["noc_categories.$.name"] = trimmedName;
+      if (!existing.code) {
+        setFields["noc_categories.$.code"] = toNocCategoryCode(trimmedName);
+      }
+    }
+    if (is_active  !== undefined) setFields["noc_categories.$.isActive"]  = Boolean(is_active);
+    if (sort_order !== undefined) setFields["noc_categories.$.sortOrder"] = Number(sort_order);
+
+    if (Object.keys(setFields).length === 0) {
+      return res.status(400).json({ success: false, message: "No valid fields found to update" });
+    }
+
+    const updated = await AppConfig.findOneAndUpdate(
+      { key: CONFIG_KEY, "noc_categories._id": id },
+      { $set: setFields },
+      { returnDocument: "after" }
+    );
+
+    const updatedCat = (updated?.noc_categories || []).find(
+      (c) => c && c._id && c._id.toString() === String(id)
+    );
+
+    if (!updatedCat) {
+      return res.status(404).json({ success: false, message: "NOC category not found" });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "NOC category updated successfully",
+      data: {
+        id: updatedCat._id,
+        name: updatedCat.name,
+        code: updatedCat.code || toNocCategoryCode(updatedCat.name),
+        is_active: updatedCat.isActive,
+      },
+    });
+  } catch (error) {
+    console.error("updateNocCategory error:", error);
+    return res.status(500).json({ success: false, message: "Error updating NOC category" });
+  }
+};
+
+// ─── DELETE /api/admin/app-config/noc-categories/:id ──────────────────────────
+export const deleteNocCategory = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const updated = await AppConfig.findOneAndUpdate(
+      { key: CONFIG_KEY },
+      { $pull: { noc_categories: { _id: id } } },
+      { returnDocument: "after" }
+    );
+
+    if (!updated) {
+      return res.status(404).json({ success: false, message: "NOC category not found" });
+    }
+
+    return res.status(200).json({ success: true, message: "NOC category removed successfully" });
+  } catch (error) {
+    console.error("deleteNocCategory error:", error);
+    return res.status(500).json({ success: false, message: "Error deleting NOC category" });
   }
 };
 

@@ -4,6 +4,7 @@ import { deleteCache } from "../../utility/cache.utils.js";
 const categorySchema = new mongoose.Schema(
   {
     name:      { type: String, required: true, trim: true },
+    code:      { type: String, trim: true },
     isActive:  { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },
   },
@@ -16,6 +17,7 @@ const appConfigSchema = new mongoose.Schema(
     value:          { type: mongoose.Schema.Types.Mixed, default: {} },
     categories:     { type: [categorySchema], default: [] },
     app_categories: { type: [categorySchema], default: [] },
+    noc_categories: { type: [categorySchema], default: [] },
     modules: {
       notesheet:   { type: Boolean, default: true },
       application: { type: Boolean, default: true },

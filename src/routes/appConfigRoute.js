@@ -11,6 +11,9 @@ import {
   addAppCategory,
   updateAppCategory,
   deleteAppCategory,
+  addNocCategory,
+  updateNocCategory,
+  deleteNocCategory,
   updateModulesConfig,
 } from "../controllers/appConfigController.js";
 
@@ -55,5 +58,10 @@ router.delete("/categories/:id", authenticate, isAdmin, deleteCategory);
 router.post("/app-categories",       authenticate, isAdmin, addAppCategory);
 router.put("/app-categories/:id",    authenticate, isAdmin, updateAppCategory);
 router.delete("/app-categories/:id", authenticate, isAdmin, deleteAppCategory);
+
+// ─── NOC Categories ───────────────────────────────────────────────────────────
+router.post("/noc-categories",       authenticate, isAdmin, addNocCategory);
+router.put("/noc-categories/:id",    authenticate, isAdmin, updateNocCategory);
+router.delete("/noc-categories/:id", authenticate, isAdmin, deleteNocCategory);
 
 export default router;
