@@ -76,16 +76,8 @@ const nocSchema = new mongoose.Schema(
 
     noc_category: {
       type: String,
-      enum: [
-        "INTERNSHIP",
-        "JOB_APPLICATION",
-        "PASSPORT_VISA",
-        "HIGHER_STUDIES",
-        "CONFERENCE",
-        "TRAINING",
-        "OTHER",
-      ],
       required: true,
+      trim: true,
       default: "INTERNSHIP",
     },
 
