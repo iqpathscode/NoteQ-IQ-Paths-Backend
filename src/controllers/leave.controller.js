@@ -327,7 +327,7 @@ export const applyLeave = async (req, res) => {
           if (isStillOnLeave) {
             return res.status(400).json({
               success: false,
-              message: `Cannot assign classes to ${assignedColleague.emp_name} because they are already on approved leave from ${new Date(overlapLeave.from_date).toLocaleDateString("en-IN")} to ${new Date(overlapLeave.to_date).toLocaleDateString("en-IN")}.`,
+              message: `Cannot assign work handover to ${assignedColleague.emp_name} because they are already on approved leave from ${new Date(overlapLeave.from_date).toLocaleDateString("en-IN")} to ${new Date(overlapLeave.to_date).toLocaleDateString("en-IN")}.`,
             });
           }
         }
@@ -453,24 +453,24 @@ export const applyLeave = async (req, res) => {
       }).catch((err) => console.error("Notification error:", err));
     }
 
-    // 9. Dispatch Notification & Email to Substitute Colleague for Class Handover
+    // 9. Dispatch Notification & Email to Assigned Colleague for Work Handover
     if (assignedColleague) {
       const applicantDept = employee?.dept_id ? await Department.findOne({ dept_id: employee.dept_id }).lean() : null;
       const classCountNum = Number(handoverData.classes_count) || 0;
-      const classCountStr = classCountNum > 0 ? `${classCountNum} classes/lectures` : "classes/duties";
       const fromDateFormatted = new Date(from_date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
       const toDateFormatted = new Date(to_date).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
       const portalUrl = env.FRONTEND_URL || "http://localhost:5173";
       const handoverPortalLink = `${portalUrl}/leave/history?tab=handover&leave_id=${leave_id}`;
 
-      const handoverMsg = `${employee.emp_name} has assigned ${classCountStr} to you during leave (${fromDateFormatted} to ${toDateFormatted}). Notes: ${handoverData.notes || "Class arrangement"}.`;
+      const handoverSummary = handoverData.notes || (classCountNum > 0 ? `${classCountNum} lecture(s) / duties` : "routine work & duties");
+      const handoverMsg = `${employee.emp_name} has assigned work handover to you during leave (${fromDateFormatted} to ${toDateFormatted}). Details: ${handoverSummary}.`;
 
       sendNotification(req.app?.get("io"), {
         emp_id: assignedColleague.emp_id,
         type: "INFO",
         reference_id: leave_id,
         reference_type: "Leave",
-        title: "Class / Work Duty Handover Assigned",
+        title: "Work / Duty Handover Assigned",
         message: handoverMsg,
       }).catch((err) => console.error("Handover notification error:", err));
 
@@ -478,29 +478,29 @@ export const applyLeave = async (req, res) => {
         sendMail({
           to: assignedColleague.email.trim(),
           name: assignedColleague.emp_name,
-          subject: `📚 Class Duty Handover Assigned: ${employee.emp_name} (${fromDateFormatted} to ${toDateFormatted})`,
+          subject: `Work / Duty Handover Assigned: ${employee.emp_name} (${fromDateFormatted} to ${toDateFormatted})`,
           html: `
             <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 620px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.05);">
               <div style="background: linear-gradient(135deg, #1e3a8a, #2563eb); padding: 22px 28px; color: #ffffff;">
-                <div style="font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #93c5fd; font-weight: 600;">NoteQ / IQPaths HRMS & Academic Portal</div>
-                <h1 style="margin: 6px 0 0; font-size: 19px; font-weight: 700; color: #ffffff;">Class / Lecture Duty Handover Assigned</h1>
+                <div style="font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #93c5fd; font-weight: 600;">NoteQ / IQPaths HRMS Portal</div>
+                <h1 style="margin: 6px 0 0; font-size: 19px; font-weight: 700; color: #ffffff;">Work / Duty Handover Assigned</h1>
               </div>
 
               <div style="padding: 24px 28px; color: #1e293b; line-height: 1.6;">
                 <p style="font-size: 15px; margin-top: 0;">Dear <strong>${assignedColleague.emp_name}</strong>,</p>
                 <p style="font-size: 14px; color: #475569;">
-                  Your colleague <strong>${employee.emp_name}</strong> (${employee.designation || "Faculty"}, ${applicantDept?.dept_name || "Department"}) has applied for leave and designated you to cover their academic classes and duties during their absence.
+                  Your colleague <strong>${employee.emp_name}</strong> (${employee.designation || "Employee"}, ${applicantDept?.dept_name || "Department"}) has applied for leave and assigned their ongoing work &amp; responsibilities to you during their absence.
                 </p>
 
                 <div style="background: #f8fafc; border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 18px; margin: 18px 0;">
                   <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
                     <tr style="border-bottom: 1px solid #e2e8f0;">
-                      <td style="padding: 7px 0; color: #64748b; font-weight: 600; width: 42%;">Faculty Member:</td>
-                      <td style="padding: 7px 0; color: #0f172a; font-weight: 700;">${employee.emp_name} (${employee.designation || "Faculty"})</td>
+                      <td style="padding: 7px 0; color: #64748b; font-weight: 600; width: 42%;">Employee:</td>
+                      <td style="padding: 7px 0; color: #0f172a; font-weight: 700;">${employee.emp_name} (${employee.designation || "Employee"})</td>
                     </tr>
                     <tr style="border-bottom: 1px solid #e2e8f0;">
                       <td style="padding: 7px 0; color: #64748b; font-weight: 600;">Department:</td>
-                      <td style="padding: 7px 0; color: #0f172a;">${applicantDept?.dept_name || "Academic Department"}</td>
+                      <td style="padding: 7px 0; color: #0f172a;">${applicantDept?.dept_name || "Department"}</td>
                     </tr>
                     <tr style="border-bottom: 1px solid #e2e8f0;">
                       <td style="padding: 7px 0; color: #64748b; font-weight: 600;">Leave Period:</td>
@@ -510,13 +510,13 @@ export const applyLeave = async (req, res) => {
                       <td style="padding: 7px 0; color: #64748b; font-weight: 600;">Leave Type:</td>
                       <td style="padding: 7px 0; color: #0f172a;">${leaveType?.name || "Leave"}</td>
                     </tr>
+                    ${classCountNum > 0 ? `<tr style="border-bottom: 1px solid #e2e8f0;">
+                      <td style="padding: 7px 0; color: #64748b; font-weight: 600;">Assigned Sessions:</td>
+                      <td style="padding: 7px 0; color: #2563eb; font-weight: 700; font-size: 15px;">${classCountNum} Lecture(s) / Session(s)</td>
+                    </tr>` : ""}
                     <tr style="border-bottom: 1px solid #e2e8f0;">
-                      <td style="padding: 7px 0; color: #64748b; font-weight: 600;">Assigned Classes / Lectures:</td>
-                      <td style="padding: 7px 0; color: #2563eb; font-weight: 700; font-size: 15px;">${classCountNum > 0 ? `${classCountNum} Classes / Lectures` : "Classes as arranged"}</td>
-                    </tr>
-                    <tr style="border-bottom: 1px solid #e2e8f0;">
-                      <td style="padding: 7px 0; color: #64748b; font-weight: 600;">Arrangement Notes:</td>
-                      <td style="padding: 7px 0; color: #0f172a;">${handoverData.notes || "Please cover regular scheduled teaching periods."}</td>
+                      <td style="padding: 7px 0; color: #64748b; font-weight: 600;">Work / Duties Notes:</td>
+                      <td style="padding: 7px 0; color: #0f172a;">${handoverData.notes || "Please handle routine responsibilities during the leave period."}</td>
                     </tr>
                     <tr style="border-bottom: 1px solid #e2e8f0;">
                       <td style="padding: 7px 0; color: #64748b; font-weight: 600;">Reason for Leave:</td>
@@ -531,7 +531,7 @@ export const applyLeave = async (req, res) => {
 
                 <div style="text-align: center; margin: 24px 0 14px;">
                   <a href="${handoverPortalLink}" style="background-color: #2563eb; color: #ffffff; padding: 12px 26px; border-radius: 8px; text-decoration: none; font-size: 14px; font-weight: 600; display: inline-block; box-shadow: 0 2px 6px rgba(37,99,235,0.3);">
-                    View Assigned Lectures in Portal &rarr;
+                    View Assigned Work in Portal &rarr;
                   </a>
                 </div>
                 <p style="font-size: 12px; color: #64748b; text-align: center; margin: 0;">
@@ -540,7 +540,7 @@ export const applyLeave = async (req, res) => {
               </div>
 
               <div style="background: #f1f5f9; border-top: 1px solid #e2e8f0; padding: 14px 28px; font-size: 12px; color: #64748b; text-align: center;">
-                This is an automated academic handover notification generated by NoteQ / IQPaths HRMS. Please do not reply directly to this email.
+                This is an automated work handover notification generated by NoteQ / IQPaths HRMS. Please do not reply directly to this email.
               </div>
             </div>
           `,
@@ -587,7 +587,7 @@ export const applyLeave = async (req, res) => {
       req.app.get("io").emit("data:updated", { entity: "leave", action: "APPLIED" });
     }
 
-    invalidateEmployeeLeaveCache(emp_id);
+    invalidateEmployeeLeaveCache(empId);
 
     return res.status(201).json({
       success: true,

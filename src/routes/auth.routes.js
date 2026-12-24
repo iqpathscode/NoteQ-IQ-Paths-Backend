@@ -71,6 +71,7 @@ import {
   getEmployeeDetailsById,
   getEmployeeNotesheetSummary,
   getEmployeesWithDetails,
+  updateEmployeeStatus,
   switchEmployeeRole,
   transferRole,
   assignRoleToFaculty,
@@ -189,6 +190,7 @@ router.put("/update-profile", authenticate, upload.single("signature"), updatePr
 // ======================== EMPLOYEES ========================
 router.get("/employees", authenticate, getEmployeesWithDetails);
 router.get("/employee/:empId", authenticate, getEmployeeDetailsById);
+router.put("/employee/:empId/status", authenticate, isAdmin, updateEmployeeStatus);
 router.get("/employee/:empId/notesheets/summary", authenticate, requireModule("notesheet"), getEmployeeNotesheetSummary);
 router.get("/notesheets/approved", authenticate, requireModule("notesheet"), getApprovedNotesheetsByRole);
 

@@ -10,7 +10,7 @@ import Power from "../models/userPowers/power.model.js";
 import Application from "../models/application/Application.model.js";
 import LeaveTemporaryRole from "../models/leave/LeaveTemporaryRole.model.js";
 import LeaveRequest from "../models/leave/LeaveRequest.model.js";
-import { getOrSetCache } from "../utility/cache.utils.js";
+import { getOrSetCache, deleteCache } from "../utility/cache.utils.js";
 
 const STATUSES = ["PENDING", "APPROVED", "REJECTED", "CLOSED", "IN_EXECUTION"];
 
@@ -190,8 +190,14 @@ const employeeDetailsPipeline = (matchStage = null) => {
         _id: 0,
         emp_id: 1,
         emp_name: 1,
+        email: 1,
+        mobile_number: 1,
         designation: 1,
+        is_active: { $ifNull: ["$is_active", true] },
+        last_login: 1,
+        createdAt: 1,
         role_ids: 1,
+        temporary_role_ids: 1,
         active_role_id: 1,
         dept_id: 1,
         school_id: 1,
@@ -209,9 +215,12 @@ const employeeDetailsPipeline = (matchStage = null) => {
 
 export const getEmployeesWithDetails = async (req, res) => {
   try {
-    const employees = await getOrSetCache("employees:with_details", 30, () =>
-      Employee.aggregate(employeeDetailsPipeline())
-    );
+    const forceRefresh = req.query.refresh === "true" || req.query.refresh === "1";
+    const employees = forceRefresh
+      ? await Employee.aggregate(employeeDetailsPipeline())
+      : await getOrSetCache("employees:with_details", 30, () =>
+          Employee.aggregate(employeeDetailsPipeline())
+        );
 
     return res.status(200).json({
       success: true,
@@ -222,6 +231,98 @@ export const getEmployeesWithDetails = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Internal server error",
+      error: error.message,
+    });
+  }
+};
+
+export const updateEmployeeStatus = async (req, res) => {
+  try {
+    const empId = Number(req.params.empId);
+    const { is_active, unassign_roles = false } = req.body || {};
+
+    if (!empId || !Number.isInteger(empId) || empId <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid employee ID is required",
+      });
+    }
+
+    if (typeof is_active !== "boolean") {
+      return res.status(400).json({
+        success: false,
+        message: "is_active must be a boolean (true or false)",
+      });
+    }
+
+    const employee = await Employee.findOne({ emp_id: empId });
+    if (!employee) {
+      return res.status(404).json({
+        success: false,
+        message: "Employee not found",
+      });
+    }
+
+    const assignedRoleIds = [
+      ...new Set([
+        ...(Array.isArray(employee.role_ids) ? employee.role_ids : []),
+        ...(Array.isArray(employee.temporary_role_ids) ? employee.temporary_role_ids : []),
+      ]),
+    ];
+
+    if (!is_active && assignedRoleIds.length > 0 && !unassign_roles) {
+      const roles = await Role.find({ role_id: { $in: assignedRoleIds } })
+        .select("role_id role_name")
+        .lean();
+
+      return res.status(409).json({
+        success: false,
+        code: "EMPLOYEE_HAS_ROLES",
+        message:
+          "This employee currently holds assigned role(s). Transfer them first or confirm unassigning roles to deactivate.",
+        roles: roles.map((r) => ({ role_id: r.role_id, role_name: r.role_name })),
+      });
+    }
+
+    employee.is_active = is_active;
+
+    if (!is_active) {
+      // Invalidate any pending password reset tokens
+      employee.resetToken = null;
+      employee.resetTokenExpiry = null;
+
+      if (unassign_roles && assignedRoleIds.length > 0) {
+        employee.role_ids = [];
+        employee.temporary_role_ids = [];
+        employee.active_role_id = null;
+      }
+    }
+
+    await employee.save();
+    await Promise.all([
+      deleteCache("employees:with_details"),
+      deleteCache(`temp_role_sync:${empId}`),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      message: is_active
+        ? `${employee.emp_name}'s account has been reactivated.`
+        : `${employee.emp_name}'s account has been deactivated.`,
+      data: {
+        emp_id: employee.emp_id,
+        emp_name: employee.emp_name,
+        is_active: employee.is_active,
+        role_ids: employee.role_ids || [],
+        temporary_role_ids: employee.temporary_role_ids || [],
+        active_role_id: employee.active_role_id ?? null,
+      },
+    });
+  } catch (error) {
+    console.error("updateEmployeeStatus Error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update employee status",
       error: error.message,
     });
   }

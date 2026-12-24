@@ -371,161 +371,172 @@ export const getNotesheetById = async (req, res) => {
   }
 };
 
+export const fetchNotesheetWithApprovalFlow = async (noteId) => {
+  const notesheet = await Notesheet.findOne({
+    note_id: noteId,
+    is_deleted: { $ne: true },
+  }).lean();
+
+  if (!notesheet) {
+    return null;
+  }
+
+  const flow = await NotesheetFlow.aggregate([
+    { $match: { note_id: noteId } },
+    { $sort: { createdAt: 1 } },
+
+    // FROM EMPLOYEE
+    {
+      $lookup: {
+        from: "employees",
+        localField: "from_emp_id",
+        foreignField: "emp_id",
+        as: "fromEmployee",
+      },
+    },
+    { $unwind: { path: "$fromEmployee", preserveNullAndEmptyArrays: true } },
+
+    // DEPT
+    {
+      $lookup: {
+        from: "departments",
+        localField: "fromEmployee.dept_id",
+        foreignField: "dept_id",
+        as: "fromDept",
+      },
+    },
+    { $unwind: { path: "$fromDept", preserveNullAndEmptyArrays: true } },
+
+    // SCHOOL
+    {
+      $lookup: {
+        from: "schools",
+        localField: "fromEmployee.school_id",
+        foreignField: "school_id",
+        as: "fromSchool",
+      },
+    },
+    { $unwind: { path: "$fromSchool", preserveNullAndEmptyArrays: true } },
+
+    // FROM ROLE
+    {
+      $lookup: {
+        from: "roles",
+        localField: "from_role_id",
+        foreignField: "role_id",
+        as: "fromRole",
+      },
+    },
+    { $unwind: { path: "$fromRole", preserveNullAndEmptyArrays: true } },
+
+    // TO EMPLOYEE
+    {
+      $lookup: {
+        from: "employees",
+        localField: "to_emp_id",
+        foreignField: "emp_id",
+        as: "toEmployee",
+      },
+    },
+    { $unwind: { path: "$toEmployee", preserveNullAndEmptyArrays: true } },
+
+    // TO ROLE
+    {
+      $lookup: {
+        from: "roles",
+        localField: "to_role_id",
+        foreignField: "role_id",
+        as: "toRole",
+      },
+    },
+    { $unwind: { path: "$toRole", preserveNullAndEmptyArrays: true } },
+
+    {
+      $addFields: {
+        from_name: { $ifNull: ["$from_emp_name", "$fromEmployee.emp_name"] },
+        from_role_name: {
+          $ifNull: ["$from_role_name", "$fromRole.role_name"],
+        },
+        to_name: { $ifNull: ["$to_emp_name", "$toEmployee.emp_name"] },
+        to_role_name: { $ifNull: ["$to_role_name", "$toRole.role_name"] },
+        from_signature: "$fromEmployee.signature",
+        from_department: "$fromDept.dept_name",
+        from_school: "$fromSchool.school_name",
+        from_school_id: "$fromEmployee.school_id",
+        from_designation: "$fromEmployee.designation",
+      },
+    },
+
+    {
+      $project: {
+        _id: 0,
+        note_id: 1,
+        level: 1,
+        action: 1,
+        remark: 1,
+        final_status: 1,
+        createdAt: 1,
+        from_emp_id: 1,
+        from_name: 1,
+        from_role_name: 1,
+        from_signature: 1,
+        from_department: 1,
+        from_school: 1,
+        from_school_id: 1,
+        from_designation: 1,
+        to_emp_id: 1,
+        to_name: 1,
+        to_role_id: 1,
+        to_role_name: 1,
+      },
+    },
+  ]);
+
+  // 🔧 NEW: jo step abhi bhi open hai (koi action nahi hua), uska "to" naam
+  // role se live resolve karo — kyunki to_emp_id/to_name us waqt intentionally
+  // freeze nahi kiya gaya tha (role transfer se stale na ho isliye)
+  const OPEN_STATUSES = ["PENDING", "QUERY_RAISED"];
+
+  const enrichedFlow = await Promise.all(
+    flow.map(async (entry) => {
+      if (OPEN_STATUSES.includes(entry.final_status) && !entry.to_emp_id && entry.to_role_id) {
+        const holder = await Employee.findOne(
+          { $or: [{ active_role_id: entry.to_role_id }, { role_ids: entry.to_role_id }] },
+          "emp_id emp_name"
+        ).lean();
+        return {
+          ...entry,
+          to_emp_id: holder?.emp_id ?? null,
+          to_name: holder?.emp_name ?? "Unassigned",
+        };
+      }
+      return entry;
+    })
+  );
+
+  // Ensure school_id exists on notesheet object for backward compatibility
+  if (!notesheet.school_id && enrichedFlow?.[0]?.from_school_id) {
+    notesheet.school_id = enrichedFlow[0].from_school_id;
+  }
+
+  return { notesheet, flow: enrichedFlow };
+};
+
 export const getApprovalFlow = async (req, res) => {
   try {
-    const noteId = req.params.noteId;
+    const result = await fetchNotesheetWithApprovalFlow(req.params.noteId);
 
-    const notesheet = await Notesheet.findOne({ note_id: noteId }).lean();
-
-    if (!notesheet) {
+    if (!result) {
       return res.status(404).json({
         success: false,
         message: "Notesheet not found",
       });
     }
 
-  const flow = await NotesheetFlow.aggregate([
-      { $match: { note_id: noteId } },
-      { $sort: { createdAt: 1 } },
-
-      // FROM EMPLOYEE
-      {
-        $lookup: {
-          from: "employees",
-          localField: "from_emp_id",
-          foreignField: "emp_id",
-          as: "fromEmployee",
-        },
-      },
-      { $unwind: { path: "$fromEmployee", preserveNullAndEmptyArrays: true } },
-
-      // DEPT
-      {
-        $lookup: {
-          from: "departments",
-          localField: "fromEmployee.dept_id",
-          foreignField: "dept_id",
-          as: "fromDept",
-        },
-      },
-      { $unwind: { path: "$fromDept", preserveNullAndEmptyArrays: true } },
-
-      // SCHOOL
-      {
-        $lookup: {
-          from: "schools",
-          localField: "fromEmployee.school_id",
-          foreignField: "school_id",
-          as: "fromSchool",
-        },
-      },
-      { $unwind: { path: "$fromSchool", preserveNullAndEmptyArrays: true } },
-
-      // FROM ROLE
-      {
-        $lookup: {
-          from: "roles",
-          localField: "from_role_id",
-          foreignField: "role_id",
-          as: "fromRole",
-        },
-      },
-      { $unwind: { path: "$fromRole", preserveNullAndEmptyArrays: true } },
-
-      // TO EMPLOYEE
-      {
-        $lookup: {
-          from: "employees",
-          localField: "to_emp_id",
-          foreignField: "emp_id",
-          as: "toEmployee",
-        },
-      },
-      { $unwind: { path: "$toEmployee", preserveNullAndEmptyArrays: true } },
-
-      // TO ROLE
-      {
-        $lookup: {
-          from: "roles",
-          localField: "to_role_id",
-          foreignField: "role_id",
-          as: "toRole",
-        },
-      },
-      { $unwind: { path: "$toRole", preserveNullAndEmptyArrays: true } },
-
-      {
-        $addFields: {
-          from_name: { $ifNull: ["$from_emp_name", "$fromEmployee.emp_name"] },
-          from_role_name: {
-            $ifNull: ["$from_role_name", "$fromRole.role_name"],
-          },
-          to_name: { $ifNull: ["$to_emp_name", "$toEmployee.emp_name"] },
-          to_role_name: { $ifNull: ["$to_role_name", "$toRole.role_name"] },
-          from_signature: "$fromEmployee.signature",
-          from_department: "$fromDept.dept_name",
-          from_school: "$fromSchool.school_name",
-          from_school_id: "$fromEmployee.school_id",
-          from_designation: "$fromEmployee.designation",
-        },
-      },
-
-      {
-        $project: {
-          _id: 0,
-          note_id: 1,
-          level: 1,
-          action: 1,
-          remark: 1,
-          final_status: 1,
-          createdAt: 1,
-          from_emp_id: 1,
-          from_name: 1,
-          from_role_name: 1,
-          from_signature: 1,
-          from_department: 1,
-          from_school: 1,
-          from_school_id: 1,
-          from_designation: 1,
-          to_emp_id: 1,
-          to_name: 1,
-          to_role_id: 1,
-          to_role_name: 1,
-        },
-      },
-    ]);
-
-    // 🔧 NEW: jo step abhi bhi open hai (koi action nahi hua), uska "to" naam
-    // role se live resolve karo — kyunki to_emp_id/to_name us waqt intentionally
-    // freeze nahi kiya gaya tha (role transfer se stale na ho isliye)
-    const OPEN_STATUSES = ["PENDING", "QUERY_RAISED"];
-
-    const enrichedFlow = await Promise.all(
-      flow.map(async (entry) => {
-        if (OPEN_STATUSES.includes(entry.final_status) && !entry.to_emp_id && entry.to_role_id) {
-          const holder = await Employee.findOne(
-            { $or: [{ active_role_id: entry.to_role_id }, { role_ids: entry.to_role_id }] },
-            "emp_id emp_name"
-          ).lean();
-          return {
-            ...entry,
-            to_emp_id: holder?.emp_id ?? null,
-            to_name: holder?.emp_name ?? "Unassigned",
-          };
-        }
-        return entry;
-      })
-    );
-
-    // Ensure school_id exists on notesheet object for backward compatibility
-    if (!notesheet.school_id && enrichedFlow?.[0]?.from_school_id) {
-      notesheet.school_id = enrichedFlow[0].from_school_id;
-    }
-
     return res.status(200).json({
       success: true,
-      notesheet,
-      data: enrichedFlow, // ⬅️ "flow" ki jagah ab "enrichedFlow" bhejo
+      notesheet: result.notesheet,
+      data: result.flow, // ⬅️ "flow" ki jagah ab "enrichedFlow" bhejo
     });
   } catch (error) {
     console.error("getApprovalFlow error:", error.message);

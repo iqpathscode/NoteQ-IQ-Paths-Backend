@@ -6,6 +6,7 @@ import {
   updatePurchaseOrderStatus,
   verifyPOPublic,
   getApprovedNotesheetsHelper,
+  getLinkedNotesheetForPo,
   sendPoEmail,
 } from "../controllers/purchaseOrder.controller.js";
 import { authenticate } from "../middlewares/auth.middleware.js";
@@ -22,6 +23,7 @@ router.get("/verify/:token", verifyPOPublic);
 router.post("/create", authenticate, isRegistrar, createPurchaseOrder);
 router.get("/all", authenticate, isRegistrar, getAllPurchaseOrders);
 router.get("/approved-notesheets", authenticate, isRegistrar, getApprovedNotesheetsHelper);
+router.get("/notesheet/:noteId", authenticate, isRegistrar, getLinkedNotesheetForPo);
 router.get("/:id", authenticate, getPurchaseOrderById);
 router.put("/:id/status", authenticate, isRegistrar, updatePurchaseOrderStatus);
 router.post("/:id/send-email", authenticate, isRegistrar, sendPoEmail);

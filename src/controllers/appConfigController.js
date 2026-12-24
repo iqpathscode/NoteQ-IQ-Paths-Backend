@@ -9,6 +9,7 @@ const CONFIG_KEY = "app_config";
 const DEFAULT_LOGIN_CONFIG = {
   university_name:     "Medicaps University",
   university_subtitle: "Indore, Madhya Pradesh",
+  university_logo_url: "",
   tagline:             "Streamline your academic workflow with our professional notesheet management system",
   campus_image_url:    "",
   portal_title:        "NoteSheet Portal",
@@ -180,11 +181,20 @@ export const getAppConfig = async (req, res) => {
 // ─── PUT /api/admin/app-config ────────────────────────────────────────────────
 export const updateLoginConfig = async (req, res) => {
   try {
-    const { university_name, university_subtitle, tagline, campus_image_url, portal_title, portal_subtitle } = req.body;
+    const {
+      university_name,
+      university_subtitle,
+      university_logo_url,
+      tagline,
+      campus_image_url,
+      portal_title,
+      portal_subtitle,
+    } = req.body;
 
     const incoming = {};
     if (university_name     !== undefined) incoming.university_name     = university_name;
     if (university_subtitle !== undefined) incoming.university_subtitle = university_subtitle;
+    if (university_logo_url !== undefined) incoming.university_logo_url = university_logo_url;
     if (tagline             !== undefined) incoming.tagline             = tagline;
     if (campus_image_url    !== undefined) incoming.campus_image_url    = campus_image_url;
     if (portal_title        !== undefined) incoming.portal_title        = portal_title;
@@ -285,6 +295,35 @@ export const uploadCampusImage = async (req, res) => {
   } catch (error) {
     console.error("uploadCampusImage error:", error);
     return res.status(500).json({ success: false, message: "Error uploading image" });
+  }
+};
+
+// ─── POST /api/admin/app-config/upload-logo ──────────────────────────────────
+export const uploadUniversityLogo = async (req, res) => {
+  try {
+    const fileUrl = req.fileUrl;
+
+    if (!fileUrl) {
+      return res.status(400).json({ success: false, message: "Logo upload failed" });
+    }
+
+    const doc    = await getOrCreateConfig();
+    const merged = { ...DEFAULT_LOGIN_CONFIG, ...doc.value, university_logo_url: fileUrl };
+
+    await AppConfig.findOneAndUpdate(
+      { key: CONFIG_KEY },
+      { $set: { value: merged } },
+      { returnDocument: 'after' }
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Institution logo uploaded successfully",
+      fileUrl,
+    });
+  } catch (error) {
+    console.error("uploadUniversityLogo error:", error);
+    return res.status(500).json({ success: false, message: "Error uploading logo" });
   }
 };
 

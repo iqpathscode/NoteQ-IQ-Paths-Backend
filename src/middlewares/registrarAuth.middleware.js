@@ -21,6 +21,7 @@ export const isRegistrar = async (req, res, next) => {
         emp_id: 0,
         emp_name: "Super Admin",
         designation: "Registrar (Authorized Admin)",
+        active_role_name: "Registrar",
       };
       return next();
     }
@@ -44,13 +45,21 @@ export const isRegistrar = async (req, res, next) => {
         }).lean();
 
         if (activeRoleDoc && /registrar/i.test(activeRoleDoc.role_name)) {
-          req.registrar = employee;
+          req.registrar = {
+            ...employee,
+            active_role_id: activeRoleDoc.role_id,
+            active_role_name: activeRoleDoc.role_name,
+          };
           return next();
         }
       } else {
         // If no active role selected (operating in personal profile), check base designation
         if (employee.designation && /registrar/i.test(employee.designation)) {
-          req.registrar = employee;
+          req.registrar = {
+            ...employee,
+            active_role_id: null,
+            active_role_name: employee.designation,
+          };
           return next();
         }
       }

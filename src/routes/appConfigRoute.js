@@ -5,6 +5,7 @@ import {
   updateLoginConfig,
   updateDocumentFormats,
   uploadCampusImage,
+  uploadUniversityLogo,
   addCategory,
   updateCategory,
   deleteCategory,
@@ -47,6 +48,15 @@ router.post(
   upload.single("campus_image"),
   handleImageUpload,
   uploadCampusImage
+);
+
+router.post(
+  "/upload-logo",
+  authenticate,
+  isAdmin,
+  upload.single("university_logo"),
+  handleImageUpload,
+  uploadUniversityLogo
 );
 
 // ─── Notesheet Categories ─────────────────────────────────────────────────────
