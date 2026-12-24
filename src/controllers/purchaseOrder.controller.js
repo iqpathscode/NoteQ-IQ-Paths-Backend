@@ -9,6 +9,7 @@ import AppConfig from "../models/counter/AppConfig.js";
 import { sendMail } from "../utility/sendMail.js";
 import { poMailTemplate } from "../utility/officialDocMailTemplate.js";
 import { env } from "../config/env.config.js";
+import { fetchNotesheetWithApprovalFlow } from "./notesheet.controller.js";
 
 /**
  * Helper: Convert Number to Indian Currency Words
@@ -51,6 +52,12 @@ function numberToIndianWords(num) {
 
   return "Rupees " + res.trim() + " Only";
 }
+
+const resolvePoIssuingDesignation = (rawDesignation = "") => {
+  const trimmed = String(rawDesignation || "").trim();
+  if (trimmed && /registrar/i.test(trimmed)) return trimmed;
+  return "Registrar";
+};
 
 /**
  * 1. Create Purchase Order (Registrar Only)
@@ -146,8 +153,9 @@ export const createPurchaseOrder = async (req, res) => {
     const issued_by_emp_id = registrarInfo.emp_id || req.user.emp_id || 0;
     const issued_by_name =
       registrarInfo.emp_name || req.user.name || "Registrar Office";
-    const issued_by_designation =
-      registrarInfo.designation || "Registrar";
+    const issued_by_designation = resolvePoIssuingDesignation(
+      registrarInfo.active_role_name || registrarInfo.designation
+    );
 
     // Fetch official signature saved in Employee profile
     let issued_by_signature = registrarInfo.signature || null;
@@ -262,6 +270,7 @@ export const getAllPurchaseOrders = async (req, res) => {
 
     const enrichedOrders = orders.map((o) => ({
       ...o,
+      issued_by_designation: resolvePoIssuingDesignation(o.issued_by_designation),
       issued_by_signature: o.issued_by_signature || sigMap[o.issued_by_emp_id] || null,
     }));
 
@@ -305,6 +314,8 @@ export const getPurchaseOrderById = async (req, res) => {
         .lean();
       order.issued_by_signature = issuer?.signature || null;
     }
+
+    order.issued_by_designation = resolvePoIssuingDesignation(order.issued_by_designation);
 
     return res.status(200).json({
       success: true,
@@ -406,7 +417,7 @@ export const verifyPOPublic = async (req, res) => {
         amount_in_words: order.financials?.amount_in_words,
         items_count: order.items?.length,
         issued_by_name: order.issued_by_name,
-        issued_by_designation: order.issued_by_designation,
+        issued_by_designation: resolvePoIssuingDesignation(order.issued_by_designation),
         issued_by_signature: order.issued_by_signature,
         is_active: order.status !== "CANCELLED",
         cancellation_reason: order.status === "CANCELLED" ? order.cancellation_reason : null,
@@ -510,6 +521,41 @@ export const getApprovedNotesheetsHelper = async (req, res) => {
 };
 
 /**
+ * 6b. View Linked Notesheet Details & Approval Flow (Registrar Only)
+ */
+export const getLinkedNotesheetForPo = async (req, res) => {
+  try {
+    const noteId = decodeURIComponent(req.params.noteId || "").trim();
+    if (!noteId) {
+      return res.status(400).json({
+        success: false,
+        message: "Notesheet ID is required.",
+      });
+    }
+
+    const result = await fetchNotesheetWithApprovalFlow(noteId);
+    if (!result) {
+      return res.status(404).json({
+        success: false,
+        message: "Linked notesheet not found.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      notesheet: result.notesheet,
+      data: result.flow,
+    });
+  } catch (error) {
+    console.error("[getLinkedNotesheetForPo Error]:", error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Failed to load linked notesheet.",
+    });
+  }
+};
+
+/**
  * 7. Send Purchase Order via Email to Vendor (Registrar Only)
  */
 export const sendPoEmail = async (req, res) => {
@@ -540,7 +586,10 @@ export const sendPoEmail = async (req, res) => {
     const orgConfig = cfgDoc?.value?.org_config || null;
 
     const html = poMailTemplate({
-      po: order,
+      po: {
+        ...order.toObject(),
+        issued_by_designation: resolvePoIssuingDesignation(order.issued_by_designation),
+      },
       targetEmail,
       customMessage: remarks || "",
       verificationUrl,

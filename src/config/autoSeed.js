@@ -8,6 +8,7 @@ const CONFIG_KEY = "app_config";
 const DEFAULT_LOGIN_CONFIG = {
   university_name: "Medicaps University",
   university_subtitle: "Indore, Madhya Pradesh",
+  university_logo_url: "",
   tagline: "Streamline your academic workflow with our professional notesheet management system",
   campus_image_url: "",
   portal_title: "NoteSheet Portal",

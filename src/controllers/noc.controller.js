@@ -70,7 +70,11 @@ export const createNOC = async (req, res) => {
     const issued_by_name =
       registrarInfo.emp_name || req.user.name || "Registrar Office";
     const issued_by_designation =
-      registrarInfo.designation || "Registrar";
+      registrarInfo.active_role_name && /registrar/i.test(registrarInfo.active_role_name)
+        ? registrarInfo.active_role_name
+        : registrarInfo.designation && /registrar/i.test(registrarInfo.designation)
+          ? registrarInfo.designation
+          : "Registrar";
 
     // Fetch official signature saved in Employee profile
     let issued_by_signature = registrarInfo.signature || null;

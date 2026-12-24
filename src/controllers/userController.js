@@ -3,7 +3,8 @@ import Employee from "../models/user/employee.model.js";
 import Department from "../models/office/department.model.js";
 import bcrypt from "bcryptjs";
 import { generateEmpId } from "../utility/generateEmpId.js";
-import { sendMail } from "../utility/sendMail.js"; 
+import { sendMail } from "../utility/sendMail.js";
+import { deleteCache } from "../utility/cache.utils.js";
 
 
 // ─── Regex Validators ────────────────────────────────────────────────────────
@@ -131,6 +132,8 @@ export const createUserByAdmin = async (req, res) => {
       role_ids:      [],
       active_role_id: null,
     });
+
+    await deleteCache("employees:with_details");
 
     //  sendCredentialsNotification call karo — htmlBody yahan define nahi hai
     await sendCredentialsNotification({
