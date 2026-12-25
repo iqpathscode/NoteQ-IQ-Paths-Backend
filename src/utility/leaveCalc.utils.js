@@ -1,6 +1,76 @@
 import Holiday from "../models/leave/Holiday.model.js";
 import LeaveType from "../models/leave/LeaveType.model.js";
 import LeaveBalance from "../models/leave/LeaveBalance.model.js";
+import AppConfig from "../models/counter/AppConfig.js";
+import { getCache, setCache } from "./cache.utils.js";
+
+export const WEEKLY_OFF_CACHE_KEY = "app_config:weekly_off_policy";
+export const VALID_SATURDAY_RULES = ["ALL", "SECOND_FOURTH", "FIRST_THIRD", "NONE"];
+
+export const DEFAULT_WEEKLY_OFF_POLICY = {
+  sunday_off: true,
+  saturday_rule: "ALL", // "ALL" | "SECOND_FOURTH" | "FIRST_THIRD" | "NONE"
+  other_off_days: [],   // optional weekday indices 1..5 (1=Mon .. 5=Fri)
+};
+
+export function normalizeWeeklyOffPolicy(raw = {}) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const sunday_off =
+    typeof src.sunday_off === "boolean" ? src.sunday_off : DEFAULT_WEEKLY_OFF_POLICY.sunday_off;
+
+  const rawRule = String(src.saturday_rule || DEFAULT_WEEKLY_OFF_POLICY.saturday_rule).toUpperCase();
+  const saturday_rule = VALID_SATURDAY_RULES.includes(rawRule)
+    ? rawRule
+    : DEFAULT_WEEKLY_OFF_POLICY.saturday_rule;
+
+  const other_off_days = Array.isArray(src.other_off_days)
+    ? [...new Set(src.other_off_days.map(Number).filter((d) => Number.isInteger(d) && d >= 1 && d <= 5))].sort(
+        (a, b) => a - b
+      )
+    : [];
+
+  return { sunday_off, saturday_rule, other_off_days };
+}
+
+export function isWeeklyOffDate(dateInput, policy = DEFAULT_WEEKLY_OFF_POLICY) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (isNaN(d.getTime())) return false;
+
+  const p = normalizeWeeklyOffPolicy(policy);
+  const day = d.getDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
+
+  if (day === 0) return p.sunday_off;
+
+  if (day === 6) {
+    const nth = Math.ceil(d.getDate() / 7); // 1..5 occurrence of Saturday in month
+    if (p.saturday_rule === "ALL") return true;
+    if (p.saturday_rule === "NONE") return false;
+    if (p.saturday_rule === "SECOND_FOURTH") return nth === 2 || nth === 4;
+    if (p.saturday_rule === "FIRST_THIRD") return nth === 1 || nth === 3;
+    return true;
+  }
+
+  return p.other_off_days.includes(day);
+}
+
+export async function getWeeklyOffPolicy() {
+  try {
+    const cached = await getCache(WEEKLY_OFF_CACHE_KEY);
+    if (cached && typeof cached === "object") {
+      return normalizeWeeklyOffPolicy(cached);
+    }
+
+    const cfg = await AppConfig.findOne({ key: "app_config" })
+      .select("value.weekly_off_policy")
+      .lean();
+    const policy = normalizeWeeklyOffPolicy(cfg?.value?.weekly_off_policy);
+    await setCache(WEEKLY_OFF_CACHE_KEY, policy, 3600);
+    return policy;
+  } catch (err) {
+    console.warn("getWeeklyOffPolicy fallback to default:", err.message);
+    return { ...DEFAULT_WEEKLY_OFF_POLICY, other_off_days: [] };
+  }
+}
 
 /**
  * Standard default leave types to seed
@@ -82,7 +152,7 @@ export const DEFAULT_LEAVE_TYPES = [
 
 /**
  * Calculate working leave days between from_date and to_date (inclusive),
- * excluding weekends (Saturday, Sunday) and Holidays for the school/academic year.
+ * excluding configured weekly off days and declared Holidays for the school/academic year.
  */
 export async function calculateLeaveDays(
   fromDateStr,
@@ -139,6 +209,8 @@ export async function calculateLeaveDays(
     }
   });
 
+  const weeklyOffPolicy = await getWeeklyOffPolicy();
+
   let workingDaysCount = 0;
   let weekendDaysCount = 0;
   let holidayDaysCount = 0;
@@ -147,10 +219,9 @@ export async function calculateLeaveDays(
   const current = new Date(fromDate);
   while (current <= toDate) {
     totalCalendarDays++;
-    const dayOfWeek = current.getDay(); // 0 = Sunday, 6 = Saturday
     const dateKey = formatDateKey(current);
 
-    if (dayOfWeek === 0 || dayOfWeek === 6) {
+    if (isWeeklyOffDate(current, weeklyOffPolicy)) {
       weekendDaysCount++;
     } else if (holidayDateSet.has(dateKey)) {
       holidayDaysCount++;
@@ -179,6 +250,7 @@ export async function calculateLeaveDays(
       workingDaysCount,
       weekendDaysCount,
       holidayDaysCount,
+      weeklyOffPolicy,
       holidaysList: holidays.map((h) => ({
         name: h.name,
         date: h.holiday_date,

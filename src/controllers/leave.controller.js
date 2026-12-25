@@ -26,6 +26,7 @@ import {
   seedInitialLeaveTypes,
   getCachedActiveLeaveTypes,
   formatBalancesFromMap,
+  getWeeklyOffPolicy,
 } from "../utility/leaveCalc.utils.js";
 
 // Helper to invalidate employee leave balance cache in Redis
@@ -1200,6 +1201,8 @@ export const getTeamLeaveCalendar = async (req, res) => {
         ? departments
         : departments.filter((d) => d.dept_id === userDeptId);
 
+    const weeklyOffPolicy = await getWeeklyOffPolicy();
+
     return res.status(200).json({
       success: true,
       data: {
@@ -1212,6 +1215,7 @@ export const getTeamLeaveCalendar = async (req, res) => {
           to_date: h.to_date || h.holiday_date || h.from_date,
           type: h.type || "PUBLIC",
         })),
+        weekly_off_policy: weeklyOffPolicy,
         metrics: {
           on_leave_today_count: onLeaveTodayList.length,
           on_leave_today_list: onLeaveTodayList,
