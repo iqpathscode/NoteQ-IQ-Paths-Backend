@@ -1,6 +1,145 @@
 import Holiday from "../models/leave/Holiday.model.js";
+import AppConfig from "../models/counter/AppConfig.js";
+import Role from "../models/userPowers/role.model.js";
+import Power from "../models/userPowers/power.model.js";
 import { Counter } from "../models/counter/counter.model.js";
 import { getCache, setCache, deleteCache } from "../utility/cache.utils.js";
+import {
+  VALID_SATURDAY_RULES,
+  WEEKLY_OFF_CACHE_KEY,
+  normalizeWeeklyOffPolicy,
+  getWeeklyOffPolicy,
+} from "../utility/leaveCalc.utils.js";
+
+/**
+ * Helper: check if the authenticated user is Admin/Super Admin or holds an HR role
+ */
+async function canManageWeeklyOff(req) {
+  if (req.user?.isAdmin || req.user?.is_super_admin) return true;
+
+  const candidateRoleIds = [];
+  const headerRoleId = Number(req.headers?.["x-active-role-id"]);
+  if (headerRoleId && !isNaN(headerRoleId)) candidateRoleIds.push(headerRoleId);
+  const activeRoleId = Number(req.user?.active_role_id);
+  if (activeRoleId && !isNaN(activeRoleId) && !candidateRoleIds.includes(activeRoleId)) {
+    candidateRoleIds.push(activeRoleId);
+  }
+
+  if (candidateRoleIds.length === 0) return false;
+
+  const roles = await Role.find({ role_id: { $in: candidateRoleIds } }).lean();
+  const powerIds = roles.map((r) => r.power_id).filter(Boolean);
+  const powers = powerIds.length > 0 ? await Power.find({ power_id: { $in: powerIds } }).lean() : [];
+  const powerMap = new Map(powers.map((p) => [p.power_id, p]));
+
+  return roles.some((r) => {
+    const p = powerMap.get(r.power_id);
+    return (
+      String(r.role_name || "").toLowerCase().includes("hr") ||
+      p?.power_type === "HR" ||
+      String(p?.power_name || "").toLowerCase().includes("hr")
+    );
+  });
+}
+
+/**
+ * GET /api/holidays/weekly-off
+ * Fetch organization weekly off policy (defaults to Sunday + all Saturdays off)
+ */
+export const getWeeklyOffPolicyController = async (req, res) => {
+  try {
+    const policy = await getWeeklyOffPolicy();
+    return res.status(200).json({
+      success: true,
+      data: policy,
+    });
+  } catch (error) {
+    console.error("getWeeklyOffPolicyController error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch weekly off policy",
+      error: error.message,
+    });
+  }
+};
+
+/**
+ * PUT /api/holidays/weekly-off
+ * Update organization weekly off policy (HR / Admin)
+ */
+export const updateWeeklyOffPolicy = async (req, res) => {
+  try {
+    const allowed = await canManageWeeklyOff(req);
+    if (!allowed) {
+      return res.status(403).json({
+        success: false,
+        message: "Only HR or Admin can update weekly off policy.",
+      });
+    }
+
+    const { sunday_off, saturday_rule, other_off_days } = req.body || {};
+
+    if (typeof sunday_off !== "boolean") {
+      return res.status(400).json({
+        success: false,
+        message: "sunday_off must be a boolean (true or false).",
+      });
+    }
+
+    const normalizedRule = String(saturday_rule || "").toUpperCase();
+    if (!VALID_SATURDAY_RULES.includes(normalizedRule)) {
+      return res.status(400).json({
+        success: false,
+        message: `saturday_rule must be one of: ${VALID_SATURDAY_RULES.join(", ")}.`,
+      });
+    }
+
+    if (other_off_days !== undefined && !Array.isArray(other_off_days)) {
+      return res.status(400).json({
+        success: false,
+        message: "other_off_days must be an array of weekday numbers (1=Mon to 5=Fri).",
+      });
+    }
+
+    if (Array.isArray(other_off_days)) {
+      const invalid = other_off_days.some((d) => !Number.isInteger(Number(d)) || Number(d) < 1 || Number(d) > 5);
+      if (invalid) {
+        return res.status(400).json({
+          success: false,
+          message: "other_off_days values must be integers between 1 (Mon) and 5 (Fri).",
+        });
+      }
+    }
+
+    const policy = normalizeWeeklyOffPolicy({
+      sunday_off,
+      saturday_rule: normalizedRule,
+      other_off_days: other_off_days || [],
+    });
+
+    await AppConfig.findOneAndUpdate(
+      { key: "app_config" },
+      { $set: { "value.weekly_off_policy": policy } },
+      { upsert: true, returnDocument: "after" }
+    );
+
+    await deleteCache(WEEKLY_OFF_CACHE_KEY);
+    await deleteCache("app_config:*");
+
+    return res.status(200).json({
+      success: true,
+      message: "Weekly off policy updated successfully.",
+      data: policy,
+    });
+  } catch (error) {
+    console.error("updateWeeklyOffPolicy error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Failed to update weekly off policy",
+      error: error.message,
+    });
+  }
+};
 
 /**
  * GET /api/holidays
